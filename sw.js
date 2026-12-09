@@ -1,7 +1,7 @@
 // おととの service worker: app-shell cache so the player works offline after the first visit.
 // Audio files are never touched by this worker (they never leave the device anyway);
 // only GET requests for the app's own files are cached.
-const CACHE = 'otono-v1';
+const CACHE = 'otono-v2';
 const CORE = ['./', './index.html', './manifest.webmanifest', './icon-192.png', './icon-512.png', './apple-touch-icon.png'];
 
 self.addEventListener('install', (e) => {

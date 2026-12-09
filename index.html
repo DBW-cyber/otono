@@ -32,7 +32,7 @@
     "applicationCategory":"MultimediaApplication",
     "operatingSystem":"Web browser",
     "isAccessibleForFree":true,
-    "featureList":["8バンドEQ","音楽・人声プリセット","ノイズ低減","原音との比較","24bit WAV書き出し","端末内処理"]
+    "featureList":["8バンドEQ","音楽・人声プリセット","ノイズ低減","原音との比較","24bit WAV書き出し","バッチ書き出し（最大20件）","端末内処理"]
   }
   </script>
   <style>
@@ -209,6 +209,17 @@
     .dialog-box p { margin:0 0 16px; }
     .dialog-box .row { justify-content:flex-end; }
     #fileInput { position:absolute; width:1px; height:1px; opacity:0; }
+    #batchInput { position:absolute; width:1px; height:1px; opacity:0; }
+    .batch-list { list-style:none; margin:14px 0 0; padding:0; display:grid; gap:8px; }
+    .batch-item {
+      border:1px solid #3a3a3e; border-radius:10px; padding:10px 13px;
+      background:var(--panel-deep); box-shadow:inset 0 1px 0 #ffffff08; min-width:0;
+    }
+    .batch-item .bname { font-weight:650; overflow-wrap:anywhere; }
+    .batch-item .bstatus { color:var(--muted); font-size:14px; margin-top:2px; overflow-wrap:anywhere; }
+    .batch-item .bstatus.done { color:#63d68a; }
+    .batch-item .bstatus.error { color:#ff7a72; }
+    .batch-item .blinks { display:flex; gap:8px; flex-wrap:wrap; margin-top:8px; align-items:center; }
     .fixed-controls { display:none; }
     @media (min-width:1025px) {
       .grid { grid-template-columns:minmax(0,2fr) minmax(0,3fr); }
@@ -252,7 +263,7 @@
       <section class="card" aria-labelledby="openTitle">
         <h2 id="openTitle">音声を開く</h2>
         <button id="openBtn" class="button primary full" type="button" aria-label="音声ファイルを開く">ファイルを開く</button>
-        <input id="fileInput" type="file" accept="audio/*,.wav,.mp3,.m4a,.aac,.flac,.ogg" aria-label="音声ファイルを選択" tabindex="-1" aria-hidden="true">
+        <input id="fileInput" type="file" multiple accept="audio/*,.wav,.mp3,.m4a,.aac,.flac,.ogg" aria-label="音声ファイルを選択" tabindex="-1" aria-hidden="true">
         <p id="fileName" class="filename">ファイルが選ばれていません</p>
         <p id="resumeHint" class="notice hidden"></p>
         <p id="dropHint" class="hint">10分まで・WAV / MP3 / M4A / FLAC / OGG</p>
@@ -380,6 +391,29 @@
           </div>
         </div>
         <p class="hint">処理結果は保証されません。元のファイルは消えません。</p>
+      </section>
+
+      <section class="card" aria-labelledby="batchTitle">
+        <h2 id="batchTitle">まとめて書き出し</h2>
+        <p class="hint">最大20件まで並べられます。全件に、書き出し開始時点の設定（モード・EQ・ノイズ低減を含む）がそのまま適用されます。1件ずつ順番に処理し、終わったものから保存します。ZIPにはまとめません。</p>
+        <button id="batchPick" class="button full" type="button" aria-label="バッチ用に音声ファイルを複数選ぶ">ファイルを選ぶ（複数可）</button>
+        <input id="batchInput" type="file" multiple accept="audio/*,.wav,.mp3,.m4a,.aac,.flac,.ogg" aria-label="バッチ用に音声ファイルを複数選択" tabindex="-1" aria-hidden="true">
+        <p id="batchRestoreNote" class="notice hidden"></p>
+        <ul id="batchList" class="batch-list" aria-label="バッチキューの一覧"></ul>
+        <p id="batchProgress" class="status" role="status" aria-live="polite"></p>
+        <div class="row wrap" style="margin-top:10px">
+          <button id="batchRun" class="button primary" type="button" disabled>全て書き出し</button>
+          <button id="batchCancel" class="button" type="button" disabled>中止</button>
+          <button id="batchClear" class="button" type="button" disabled>キューを消す</button>
+        </div>
+        <div id="batchSummaryArea" class="hidden">
+          <h3>バッチサマリ</h3>
+          <pre id="batchSummary" class="receipt"></pre>
+          <div class="row wrap">
+            <button id="batchSummarySave" class="button" type="button">サマリを保存</button>
+          </div>
+        </div>
+        <p class="hint">ページを閉じてもキューの一覧（ファイル名と状態）は残りますが、音声データ自体は残りません。再開時はファイルの選び直しが必要です。</p>
       </section>
     </div>
   </div>
@@ -1674,24 +1708,10 @@
     };
   }
 
-  async function exportWav() {
-    if (busy || !decoded || !state.eqOn) return;
-    if (state.noise && state.advanced && !profile) {
-      notice("ノイズサンプルを取得してください。","error");
-      return;
-    }
-    pause();
-    setBusy(true,"書き出しを準備しています…");
-    $("exportProgress").classList.remove("hidden");
-    $("exportProgress").value=0;
-    $("receiptArea").classList.add("hidden");
-    const previousLinks=$("downloadLinks");
-    if (previousLinks) {
-      previousLinks.querySelectorAll("a").forEach(a => URL.revokeObjectURL(a.href));
-      previousLinks.remove();
-    }
-
-    try {
+  // 書き出しの中核（仕様 第9章の部品：オフライン処理＋30秒分割計算＋24bit WAV＋処理レシート）。
+  // 単一書き出しとバッチ書き出しで共有し、呼び出し時点の decoded / processed / profile /
+  // state / file をそのまま使うため、単一書き出しの処理結果は従来と同一になる。
+  async function renderExportCore(onProgress) {
       if (state.noise && !processed) await prepareNoise();
       const buffer=state.noise ? processed : decoded;
       if (!buffer) throw new UserError("ノイズ処理を完了できませんでした。");
@@ -1707,8 +1727,7 @@
           }
         }
         const percent=Math.round((offset+count)/buffer.length*45);
-        $("exportProgress").value=percent;
-        notice(`音の大きさを確認しています… ${percent}%`);
+        onProgress(percent);
         await yieldUI();
       }
 
@@ -1722,8 +1741,7 @@
         measureChunk(meter,chunk.channels,count,correction);
         parts.push(pack24(chunk.channels,count,correction));
         const percent=45+Math.round((offset+count)/buffer.length*54);
-        $("exportProgress").value=percent;
-        notice(`WAVに保存しています… ${percent}%`);
+        onProgress(percent);
         await yieldUI();
       }
       if ((buffer.length*buffer.numberOfChannels*3)%2) parts.push(new Uint8Array(1));
@@ -1732,7 +1750,7 @@
       const base=safeName(file.name.replace(/\.[^.]+$/,""));
       const suffix=state.name ? `_eq_${safeName(state.name)}` : "_eq";
       const outputName=`${base}${suffix}.wav`;
-      receiptName=`${base}${suffix}_receipt.txt`;
+      const receiptName=`${base}${suffix}_receipt.txt`;
       const noiseLabel=["オフ","弱","中","強"][state.noise];
       const fixedRecipe=state.mode==="master"
         ? MASTER.map(([type,hz,gain,q],i)=>`${i+1}. ${type} / ${hz}Hz / ${gain}dB / Q ${q}`).join("\n")
@@ -1744,7 +1762,7 @@
 
       const dotIndex=file.name.lastIndexOf(".");
       const extLabel=dotIndex>0 ? file.name.slice(dotIndex+1).toUpperCase() : "拡張子なし";
-      receiptText=[
+      const receiptText=[
         "処理レシート v1",
         `元ファイル: ${file.name}`,
         `出力ファイル: ${outputName}`,
@@ -1774,6 +1792,36 @@
         `生成時刻: ${new Date().toISOString()}`
       ].join("\n");
 
+      return {blob,outputName,receiptName,receiptText,assessment};
+  }
+
+  async function exportWav() {
+    if (busy || !decoded || !state.eqOn) return;
+    if (state.noise && state.advanced && !profile) {
+      notice("ノイズサンプルを取得してください。","error");
+      return;
+    }
+    pause();
+    setBusy(true,"書き出しを準備しています…");
+    $("exportProgress").classList.remove("hidden");
+    $("exportProgress").value=0;
+    $("receiptArea").classList.add("hidden");
+    const previousLinks=$("downloadLinks");
+    if (previousLinks) {
+      previousLinks.querySelectorAll("a").forEach(a => URL.revokeObjectURL(a.href));
+      previousLinks.remove();
+    }
+
+    try {
+      const result=await renderExportCore(percent => {
+        $("exportProgress").value=percent;
+        notice(percent<=45
+          ? `音の大きさを確認しています… ${percent}%`
+          : `WAVに保存しています… ${percent}%`);
+      });
+      const {blob,outputName,assessment}=result;
+      receiptText=result.receiptText;
+      receiptName=result.receiptName;
       $("assessment").textContent=`問題ない点：${assessment.good}。不足している点：${assessment.issues}。任意の提案：${assessment.suggestions}。`;
       $("receipt").textContent=receiptText;
       $("receiptArea").classList.remove("hidden");
@@ -1803,6 +1851,281 @@
     } finally {
       setBusy(false);
     }
+  }
+
+  // ===== バッチ書き出し（仕様 v1.4 第17章） =====
+  // 音響処理そのものは renderExportCore（第9章の部品）をそのまま使う。
+  // ここでは「複数ファイルを1件ずつ、開始時点の設定スナップショットで」回すだけに徹する。
+  const BKEY = "otono.batch-queue.v1";
+  const BATCH_MAX = 20;
+  const BSTATUS = {wait:"待機",restored:"再選択が必要",processing:"処理中",done:"完了",error:"失敗"};
+  let batchQueue = [];
+  let batchRunning = false, batchCancel = false, batchSeq = 0;
+  let batchSummaryText = "";
+
+  function snapshotSettings() {
+    return {
+      values:state.values.slice(), mode:state.mode, preset:state.preset,
+      reason:state.reason, group:state.group, name:state.name,
+      noise:state.noise, advanced:state.advanced,
+      sample:state.sample ? {start:state.sample.start,end:state.sample.end} : null
+    };
+  }
+
+  function applySnapshot(snap) {
+    state.values = snap.values.slice();
+    state.mode = snap.mode;
+    state.preset = snap.preset;
+    state.reason = snap.reason;
+    state.group = snap.group;
+    state.name = snap.name;
+    state.noise = snap.noise;
+    state.advanced = snap.advanced;
+    state.sample = snap.sample ? {start:snap.sample.start,end:snap.sample.end} : null;
+    state.eqOn = true;
+  }
+
+  function persistBatch() {
+    safeSet(BKEY,JSON.stringify(batchQueue.map(item => ({
+      name:item.name, size:item.size,
+      status:item.status === "processing" ? "wait" : item.status
+    }))));
+  }
+
+  function batchSaveLink(blob,name,label) {
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = name;
+    a.textContent = label;
+    a.className = "button secondary";
+    a.style.cssText = "display:inline-flex;align-items:center;text-decoration:none;overflow-wrap:anywhere;max-width:100%";
+    return a;
+  }
+
+  function renderBatch() {
+    const list = $("batchList");
+    list.replaceChildren();
+    for (const item of batchQueue) {
+      const li = document.createElement("li");
+      li.className = "batch-item";
+      const nameEl = document.createElement("div");
+      nameEl.className = "bname";
+      nameEl.textContent = item.name;
+      const statusEl = document.createElement("div");
+      statusEl.className = `bstatus ${item.status === "done" ? "done" : item.status === "error" ? "error" : ""}`;
+      statusEl.textContent = BSTATUS[item.status]
+        + (item.status === "processing" && item.progress != null ? ` ${item.progress}%` : "")
+        + (item.status === "error" && item.error ? `：${item.error}` : "");
+      li.append(nameEl,statusEl);
+      const links = document.createElement("div");
+      links.className = "blinks";
+      if (item.wavLink) links.append(item.wavLink);
+      if (item.receiptLink) links.append(item.receiptLink);
+      if (item.status === "error" && item.file) {
+        const retry = createButton("再試行","button",`${item.name} を再試行する`);
+        retry.disabled = batchRunning || busy;
+        retry.addEventListener("click",() => runBatch([item]));
+        links.append(retry);
+      }
+      if (links.children.length) li.append(links);
+      list.append(li);
+    }
+    const doneCount = batchQueue.filter(i => i.status === "done").length;
+    $("batchProgress").textContent = batchQueue.length ? `${doneCount} / ${batchQueue.length} 件 完了` : "";
+    $("batchRun").disabled = batchRunning || busy ||
+      !batchQueue.some(i => i.file && i.status !== "done" && i.status !== "processing");
+    $("batchCancel").disabled = !batchRunning;
+    $("batchClear").disabled = batchRunning || !batchQueue.length;
+    $("batchPick").disabled = batchRunning;
+  }
+
+  function addToBatch(files) {
+    const list = Array.from(files || []);
+    if (!list.length) return;
+    let skipped = 0;
+    for (const f of list) {
+      const restored = batchQueue.find(i => !i.file && i.name === f.name && i.size === f.size);
+      if (restored) {
+        restored.file = f;
+        restored.status = "wait";
+        restored.error = "";
+        continue;
+      }
+      if (batchQueue.length >= BATCH_MAX) {
+        skipped++;
+        continue;
+      }
+      batchQueue.push({
+        id:++batchSeq, file:f, name:f.name, size:f.size,
+        status:"wait", error:"", progress:null,
+        wavLink:null, receiptLink:null, outputName:""
+      });
+    }
+    if (skipped) notice(`キューは最大${BATCH_MAX}件までです。${skipped}件は追加できませんでした。`,"error");
+    persistBatch();
+    renderBatch();
+  }
+
+  async function decodeFileForBatch(f) {
+    const bytes = await f.arrayBuffer();
+    const originalRate = sourceRate(bytes);
+    try {
+      const decodeContext = new OfflineContextClass(1,1,originalRate || 48000);
+      return await decodeContext.decodeAudioData(bytes);
+    } catch (decodeError) {
+      if (originalRate && originalRate !== 48000) {
+        const retryContext = new OfflineContextClass(1,1,48000);
+        return await retryContext.decodeAudioData(bytes);
+      }
+      throw decodeError;
+    }
+  }
+
+  async function processBatchItem(item,snap) {
+    item.status = "processing";
+    item.error = "";
+    item.progress = 0;
+    renderBatch();
+    persistBatch();
+
+    const buffer = await decodeFileForBatch(item.file);
+    if (buffer.numberOfChannels > 2) {
+      throw new UserError("モノラルまたはステレオの音声を選んでください。");
+    }
+    if (!buffer.length || !Number.isFinite(buffer.duration)) {
+      throw new UserError("音声を読み込めませんでした。");
+    }
+    if (buffer.duration > 600) {
+      throw new UserError("10分を超えているため、この件は処理できません。");
+    }
+
+    // 単一書き出しと同一の部品を使うため、処理文脈（グローバル）をこの件に切り替える。
+    decoded = buffer;
+    processed = null;
+    profile = null;
+    file = item.file;
+    applySnapshot(snap);
+
+    if (snap.noise && snap.advanced) {
+      if (snap.sample && snap.sample.start >= 0 &&
+          snap.sample.end <= buffer.duration && snap.sample.end > snap.sample.start) {
+        profile = await learnProfile(snap.sample.start,snap.sample.end);
+      } else {
+        throw new UserError("ノイズサンプルの区間がこのファイルの範囲外です。");
+      }
+    }
+
+    const result = await renderExportCore(percent => {
+      item.progress = percent;
+      renderBatch();
+    });
+    item.outputName = result.outputName;
+    item.wavLink = batchSaveLink(result.blob,result.outputName,`${result.outputName} を保存`);
+    item.receiptLink = batchSaveLink(
+      new Blob([result.receiptText],{type:"text/plain;charset=utf-8"}),
+      result.receiptName,`${result.receiptName} を保存`);
+    // 1件ずつ順次ダウンロードを試みる。ブロックされても上の保存リンクが残る。
+    document.body.append(item.wavLink);
+    item.wavLink.click();
+    item.status = "done";
+    item.progress = null;
+    renderBatch();
+    persistBatch();
+  }
+
+  async function runBatch(onlyItems) {
+    if (batchRunning || busy) return;
+    const targets = (onlyItems || batchQueue).filter(i =>
+      i.file && i.status !== "done" && i.status !== "processing");
+    if (!targets.length) return;
+    if (!state.eqOn) {
+      notice("EQがオフです。オンにしてからバッチを開始してください。","error");
+      return;
+    }
+    ensureContext();
+    pause();
+    // 単一ファイル側の文脈を退避し、バッチ終了後にそのまま戻す。
+    const savedCtx = {
+      decoded, processed, profile, file,
+      state:{...state, values:state.values.slice(),
+        sample:state.sample ? {...state.sample} : null}
+    };
+    const snap = snapshotSettings();
+    batchRunning = true;
+    batchCancel = false;
+    setBusy(true,"バッチ書き出しを実行しています…");
+    renderBatch();
+    let ok = 0, ng = 0;
+    const lines = [];
+    try {
+      for (const item of targets) {
+        if (batchCancel) break;
+        try {
+          await processBatchItem(item,snap);
+          ok++;
+          lines.push(`完了: ${item.name} → ${item.outputName}`);
+        } catch (error) {
+          item.status = "error";
+          item.progress = null;
+          item.error = error instanceof UserError ? error.message : "処理できませんでした";
+          ng++;
+          lines.push(`失敗: ${item.name}（${item.error}）`);
+          renderBatch();
+          persistBatch();
+        } finally {
+          // 1件分の音データだけを保持し、終わるごとに解放する。
+          decoded = null;
+          processed = null;
+          profile = null;
+        }
+      }
+    } finally {
+      decoded = savedCtx.decoded;
+      processed = savedCtx.processed;
+      profile = savedCtx.profile;
+      file = savedCtx.file;
+      Object.assign(state,savedCtx.state);
+      batchRunning = false;
+      setBusy(false);
+      updateFilters();
+      updateTime();
+    }
+    batchSummaryText = [
+      "バッチサマリ v1",
+      `対象: ${targets.length}件`,
+      `成功: ${ok}件`,
+      `失敗: ${ng}件`,
+      batchCancel ? "状態: 中止されました（処理中の件の完了時点で停止）" : "状態: 完了",
+      ...lines,
+      `生成時刻: ${new Date().toISOString()}`
+    ].join("\n");
+    $("batchSummary").textContent = batchSummaryText;
+    $("batchSummaryArea").classList.remove("hidden");
+    notice(batchCancel
+      ? `バッチを中止しました。成功 ${ok}件・失敗 ${ng}件。`
+      : `バッチが完了しました。成功 ${ok}件・失敗 ${ng}件。`, ng ? "error" : "success");
+    renderBatch();
+  }
+
+  function restoreBatchQueue() {
+    try {
+      const saved = JSON.parse(safeGet(BKEY) || "null");
+      if (Array.isArray(saved) && saved.length) {
+        batchQueue = saved.slice(0,BATCH_MAX)
+          .filter(x => x && typeof x.name === "string")
+          .map(x => ({
+            id:++batchSeq, file:null, name:x.name, size:Number(x.size) || 0,
+            status:(x.status === "done" || x.status === "error") ? x.status : "restored",
+            error:"", progress:null, wavLink:null, receiptLink:null, outputName:""
+          }));
+        if (batchQueue.length) {
+          $("batchRestoreNote").textContent = "前回のキューの一覧を復元しました。音声データは保存されていないため、同じファイルを選び直してください。選び直したファイルから順に書き出しできます。";
+          $("batchRestoreNote").classList.remove("hidden");
+        }
+      }
+    } catch {}
+    renderBatch();
   }
 
   const canvas=$("curve"),paint=canvas.getContext("2d");
@@ -1939,7 +2262,11 @@
   window.addEventListener("resize",() => { curveDirty = true; });
 
   $("openBtn").addEventListener("click",() => $("fileInput").click());
-  $("fileInput").addEventListener("change",e => loadFile(e.target.files?.[0]));
+  $("fileInput").addEventListener("change",e => {
+    const files = e.target.files;
+    if (files && files.length > 1) addToBatch(files);
+    loadFile(files?.[0]);
+  });
   ["playDesktop","playMobile"].forEach(id=>$(id).addEventListener("click",togglePlay));
   ["backDesktop","backMobile"].forEach(id=>$(id).addEventListener("click",()=>seekTo(currentPosition()-10)));
   ["nextDesktop","nextMobile"].forEach(id=>$(id).addEventListener("click",()=>seekTo(currentPosition()+10)));
@@ -2065,6 +2392,29 @@
     }
   });
   $("exportBtn").addEventListener("click",exportWav);
+  $("batchPick").addEventListener("click",() => $("batchInput").click());
+  $("batchInput").addEventListener("change",e => {
+    addToBatch(e.target.files);
+    e.target.value = "";
+  });
+  $("batchRun").addEventListener("click",() => runBatch());
+  $("batchCancel").addEventListener("click",() => {
+    batchCancel = true;
+    notice("中止を受け付けました。処理中の件が終わり次第、止まります。");
+  });
+  $("batchClear").addEventListener("click",() => {
+    if (batchRunning) return;
+    batchQueue = [];
+    safeRemove(BKEY);
+    $("batchSummaryArea").classList.add("hidden");
+    $("batchRestoreNote").classList.add("hidden");
+    renderBatch();
+  });
+  $("batchSummarySave").addEventListener("click",() => {
+    if (batchSummaryText) {
+      download(new Blob([batchSummaryText],{type:"text/plain;charset=utf-8"}),"otono_batch_summary.txt");
+    }
+  });
   $("copyReceipt").addEventListener("click",()=>copy(receiptText));
   $("saveReceipt").addEventListener("click",() => {
     if (receiptText) download(new Blob([receiptText],{type:"text/plain;charset=utf-8"}),receiptName);
@@ -2111,7 +2461,10 @@
     event.preventDefault();
     dragDepth=0;
     $("openBtn").textContent="ファイルを開く";
-    if (innerWidth>1024 && !busy) loadFile(event.dataTransfer.files[0]);
+    if (innerWidth>1024 && !busy) {
+      if (event.dataTransfer.files.length > 1) addToBatch(event.dataTransfer.files);
+      loadFile(event.dataTransfer.files[0]);
+    }
   });
 
   window.addEventListener("pagehide",() => {
@@ -2187,9 +2540,11 @@
     ].join("\n");
     const text=[
       "# おととの（オンラインEQプレーヤー）",
-      "仕様 v1.3 / 実装向け補足",
+      "仕様 v1.4 / 実装向け補足",
       "10分までの音声を端末内で再生・調整し、24bit PCM WAVで書き出す単一HTMLアプリ。",
       "録音、切り貼り、複数トラック、アップロード、内蔵AI生成は行わない。",
+      "バッチ書き出しは最大20件まで。全件に開始時点の設定スナップショットを適用し、1件ずつ逐次処理する。ZIPにはまとめず、件ごとに保存リンクと処理レシートを残し、最後にバッチサマリを出す。失敗した件だけ再試行でき、中止は処理中の件の完了時点で効く。",
+      "キューの一覧（ファイル名と状態）は端末内に保存され復元できるが、音声データは復元できないため再開時はファイルの再選択が必要。",
       "8バンドEQは60/150/400/1000/2500/6000/10000/16000Hz、Q=1、±12dB、0.5dB刻み。",
       "マスタリングは8バンドとは別の固定フィルタ列。設定テキストの受け渡し対象外。",
       "ノイズ低減は80Hzローカットとゲート。サンプルを使う場合はスペクトル減算を追加する。",
@@ -2220,6 +2575,7 @@
   if (savedSession) restoreState(savedSession);
   syncUI();
   sessionPrompt();
+  restoreBatchQueue();
   readHash();
   raf=requestAnimationFrame(animate);
 })();
