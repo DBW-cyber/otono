@@ -18,7 +18,7 @@
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <meta name="apple-mobile-web-app-title" content="おととの">
-  <meta name="description" content="オンラインEQプレーヤー。10分までの音声をブラウザで調整し、24bit WAVで保存。音声はアップロードせず、端末内で処理します。">
+  <meta name="description" content="オンラインEQプレーヤー。10分までの音声をブラウザで調整し、16bit・48kHz WAVで保存。音声はアップロードせず、端末内で処理します。">
   <meta property="og:type" content="website">
   <meta property="og:title" content="おととの｜オンラインEQプレーヤー">
   <meta property="og:description" content="音声を開く、聴く、整える、WAVで保存する。音声は端末内だけで処理します。">
@@ -28,11 +28,11 @@
     "@context":"https://schema.org",
     "@type":"WebApplication",
     "name":"おととの",
-    "description":"10分までの音声を端末内で再生・調整し、24bit WAVで保存するWebアプリ。",
+    "description":"10分までの音声を端末内で再生・調整し、16bit・48kHz WAVで保存するWebアプリ。",
     "applicationCategory":"MultimediaApplication",
     "operatingSystem":"Web browser",
     "isAccessibleForFree":true,
-    "featureList":["8バンドEQ","音楽・人声プリセット","ノイズ低減","原音との比較","24bit WAV書き出し","バッチ書き出し（最大20件）","端末内処理"]
+    "featureList":["8バンドEQ","音楽・人声プリセット","ノイズ低減","原音との比較","16bit・48kHz WAV書き出し","バッチ書き出し（最大20件）","端末内処理"]
   }
   </script>
   <style>
@@ -867,7 +867,7 @@
         ? "EQがオフです。"
         : state.noise && state.advanced && !profile
           ? "声のない区間をノイズとして覚えてください。"
-          : `WAV 24bit・${decoded.sampleRate/1000} kHz・${decoded.numberOfChannels} ch。再生音量は保存に影響しません。`;
+          : `WAV 16bit・48 kHz・${decoded.numberOfChannels} ch。再生音量は保存に影響しません。`;
 
     ["openBtn","fileInput","volume","eqOn","musicTab","voiceTab","noiseLevel",
      "advanced","sampleStart","sampleEnd","userName","userMemo","saveSlot",
@@ -1580,7 +1580,7 @@
   }
 
   function wavHeader(frames,channels,sampleRate) {
-    const bytes=frames*channels*3;
+    const bytes=frames*channels*2;
     const header=new ArrayBuffer(44);
     const view=new DataView(header);
     const write=(offset,text) => {
@@ -1594,24 +1594,24 @@
     view.setUint16(20,1,true);
     view.setUint16(22,channels,true);
     view.setUint32(24,sampleRate,true);
-    view.setUint32(28,sampleRate*channels*3,true);
-    view.setUint16(32,channels*3,true);
-    view.setUint16(34,24,true);
+    view.setUint32(28,sampleRate*channels*2,true);
+    view.setUint16(32,channels*2,true);
+    view.setUint16(34,16,true);
     write(36,"data");
     view.setUint32(40,bytes,true);
     return header;
   }
 
-  function pack24(channels,length,gain) {
-    const out=new Uint8Array(length*channels.length*3);
+  function pack16(channels,length,gain) {
+    const out=new Uint8Array(length*channels.length*2);
+    const view=new DataView(out.buffer);
     let index=0;
     for (let i=0;i<length;i++) {
       for (let ch=0;ch<channels.length;ch++) {
         const value=clamp(channels[ch][i]*gain,-1,1);
-        const sample=Math.round(value*(value<0 ? 8388608 : 8388607));
-        out[index++]=sample&255;
-        out[index++]=(sample>>8)&255;
-        out[index++]=(sample>>16)&255;
+        const sample=Math.round(value*(value<0 ? 32768 : 32767));
+        view.setInt16(index,sample,true);
+        index+=2;
       }
     }
     return out;
@@ -1708,13 +1708,27 @@
     };
   }
 
-  // 書き出しの中核（仕様 第9章の部品：オフライン処理＋30秒分割計算＋24bit WAV＋処理レシート）。
+  // 書き出しレートは48kHz固定。入力レートが異なる場合は書き出し前に一度だけリサンプルする。
+  async function resampleToExportRate(source) {
+    const target=48000;
+    if (source.sampleRate===target) return source;
+    const frames=Math.max(1,Math.round(source.duration*target));
+    const offline=new OfflineContextClass(source.numberOfChannels,frames,target);
+    const src=offline.createBufferSource();
+    src.buffer=source;
+    src.connect(offline.destination);
+    src.start();
+    return await offline.startRendering();
+  }
+
+  // 書き出しの中核（仕様 第9章の部品：オフライン処理＋30秒分割計算＋16bit・48kHz WAV＋処理レシート）。
   // 単一書き出しとバッチ書き出しで共有し、呼び出し時点の decoded / processed / profile /
   // state / file をそのまま使うため、単一書き出しの処理結果は従来と同一になる。
   async function renderExportCore(onProgress) {
       if (state.noise && !processed) await prepareNoise();
-      const buffer=state.noise ? processed : decoded;
+      let buffer=state.noise ? processed : decoded;
       if (!buffer) throw new UserError("ノイズ処理を完了できませんでした。");
+      buffer=await resampleToExportRate(buffer);
       const rows=recipe(),chunkSize=Math.floor(buffer.sampleRate*30);
       let peak=0;
       for (let offset=0;offset<buffer.length;offset+=chunkSize) {
@@ -1739,12 +1753,12 @@
         const count=Math.min(chunkSize,buffer.length-offset);
         const chunk=await renderChunk(buffer,rows,offset,count);
         measureChunk(meter,chunk.channels,count,correction);
-        parts.push(pack24(chunk.channels,count,correction));
+        parts.push(pack16(chunk.channels,count,correction));
         const percent=45+Math.round((offset+count)/buffer.length*54);
         onProgress(percent);
         await yieldUI();
       }
-      if ((buffer.length*buffer.numberOfChannels*3)%2) parts.push(new Uint8Array(1));
+      if ((buffer.length*buffer.numberOfChannels*2)%2) parts.push(new Uint8Array(1));
       const blob=new Blob(parts,{type:"audio/wav"});
       const assessment=finishMeter(meter);
       const base=safeName(file.name.replace(/\.[^.]+$/,""));
@@ -1767,7 +1781,7 @@
         `元ファイル: ${file.name}`,
         `出力ファイル: ${outputName}`,
         `処理前: ${fmt(decoded.duration)} / ${extLabel} / デコード後 ${decoded.sampleRate}Hz / ${decoded.numberOfChannels}ch`,
-        `処理後: ${fmt(buffer.duration)} / WAV PCM 24bit / ${buffer.sampleRate}Hz / ${buffer.numberOfChannels}ch`,
+        `処理後: ${fmt(buffer.duration)} / WAV PCM 16bit / ${buffer.sampleRate}Hz / ${buffer.numberOfChannels}ch`,
         `プリセット: ${state.preset}（${state.group==="voice" ? "音声" : "音楽"}）`,
         `理由: ${state.reason || "記録なし"}`,
         `EQ: ${BAND.map((band,i)=>`${band.label} ${db(state.values[i])}dB`).join(" / ")}`,
@@ -2541,7 +2555,7 @@
     const text=[
       "# おととの（オンラインEQプレーヤー）",
       "仕様 v1.4 / 実装向け補足",
-      "10分までの音声を端末内で再生・調整し、24bit PCM WAVで書き出す単一HTMLアプリ。",
+      "10分までの音声を端末内で再生・調整し、16bit PCM WAV（48kHz）で書き出す単一HTMLアプリ。",
       "録音、切り貼り、複数トラック、アップロード、内蔵AI生成は行わない。",
       "バッチ書き出しは最大20件まで。全件に開始時点の設定スナップショットを適用し、1件ずつ逐次処理する。ZIPにはまとめず、件ごとに保存リンクと処理レシートを残し、最後にバッチサマリを出す。失敗した件だけ再試行でき、中止は処理中の件の完了時点で効く。",
       "キューの一覧（ファイル名と状態）は端末内に保存され復元できるが、音声データは復元できないため再開時はファイルの再選択が必要。",
@@ -2550,7 +2564,7 @@
       "ノイズ低減は80Hzローカットとゲート。サンプルを使う場合はスペクトル減算を追加する。",
       "原音比較ではノイズ低減とEQをともにバイパスする。",
       "音声は保存せず、同じファイルの再選択で編集状態と位置を復元する。",
-      "WAVはデコード後のサンプリングレートとチャンネル数を使用する。",
+      "WAVは48kHzへリサンプルして16bitで書き出す。チャンネル数はデコード後のものを使用する。",
       "WAV/FLACはヘッダーからサンプリングレートを取得する。その他は48000Hzでデコードする。",
       "書き出しは−3dBのヘッドルームと、必要時のみ−1dBFSサンプルピークまでの追加減衰を行う。",
       "再生時の音量はWAVに反映しない。追加ピーク減衰により書き出し音量がプレビューより小さくなる場合がある。",
