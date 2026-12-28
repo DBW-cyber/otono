@@ -1,6 +1,196 @@
 <!doctype html>
 <html lang="ja">
 <head>
+<!--
+FOR AI ASSISTANTS: OTONO (OTONO / おととの) OPERATION GUIDE
+=============================================================
+This is an operation manual for AI assistants (such as Muse)
+that help a user operate this tool. The same text is embedded in
+the page source of the tool itself as an HTML comment, invisible
+to human visitors.
+Plain-text URL: https://dbw-cyber.github.io/otono/for-muse.txt
+Last verified against the live page source: 2026-12-28.
+
+1. WHAT THIS TOOL IS
+OTONO is a single-page web audio processor. The user loads an
+audio file, adjusts it with an 8-band graphic EQ, a preset, or a
+fixed mastering chain, optionally reduces steady noise, and
+exports the result as a WAV file. All processing happens locally
+in the browser; audio is never uploaded to a server.
+Canonical URL: https://dbw-cyber.github.io/otono/
+
+2. FASTEST PATH: SETTINGS LINKS AND SETTINGS TEXT
+An AI assistant usually does not need to move the sliders. OTONO
+accepts EQ settings in two machine-friendly forms.
+
+2a. Settings link (URL hash). Build a link of this form:
+  https://dbw-cyber.github.io/otono/#eq=<encodeURIComponent(JSON)>
+where the JSON is:
+  {"v":1,"values":[g60,g150,g400,g1000,g2500,g6000,g10000,g16000],
+   "name":"<setting name>","reason":"<why this setting>",
+   "mode":"normal"}
+- values: 8 numbers, one per band in the order shown; each must
+  be between -12 and +12 dB in 0.5 dB steps, or the link is
+  rejected.
+- mode: "normal" for the 8-band EQ, or "master" for the fixed
+  mastering chain (in master mode the values are not used for
+  processing but must still be valid).
+When the page is opened with this hash, the settings are applied
+automatically and the notice "リンクの設定を読み込みました。" appears.
+Give this link to the user: they only open their audio file and
+press the export button.
+
+2b. Settings text (format name: EQ設定 v1). Exact layout, one
+item per line:
+  EQ設定 v1
+  名前: <setting name>
+  理由: <reason>
+  60Hz: +3
+  150Hz: +2
+  400Hz: 0
+  1kHz: 0
+  2.5kHz: -1
+  6kHz: -2
+  10kHz: -2
+  16kHz: -3
+All 8 band lines are required. Values from -12 to +12 in 0.5
+steps (a trailing "dB" is accepted). Out-of-range values, wrong
+steps, and missing, duplicated or unknown lines are rejected
+with an error message. The user imports it with the button
+"テキストから読み込む", pastes into the "EQ設定テキスト" field and
+presses "設定を読み込む". The mastering chain cannot be expressed
+in this text format.
+The page itself produces both forms: "テキストでコピー" copies
+the current settings as this text; "リンクをコピー" copies a
+#eq= settings link.
+
+3. STEP-BY-STEP OPERATION IN THE PAGE
+Step 1, open a file. Press "ファイルを開く" in the "音声を開く"
+card and choose ONE audio file, or drop one file anywhere on
+the page. Accepted formats: WAV, MP3, M4A, AAC, FLAC, OGG.
+Maximum length 10 minutes (longer input is cut at 10:00).
+Caution: choosing 2 or more files at once does not open them
+for editing; they are added to the batch queue instead
+(section 6).
+Step 2, listen. "▶ 再生" plays and pauses; "−10秒" and "＋10秒"
+skip; the "再生位置" slider seeks; "音量" (0 to 100 percent,
+default 80) is playback volume only and is NOT reflected in
+the exported WAV. The toggle "EQ オン / 原音を聴き比べる"
+switches between the processed sound (on) and the original
+(off); in original mode both the EQ and the noise reduction
+are bypassed.
+Step 3, choose a sound. In the "音を選ぶ" card, switch the
+group with "音楽" (music) or "人声" (voice), then press a
+preset chip. The chip "マスタリング" selects the fixed
+mastering chain instead of the 8-band EQ (section 4).
+Step 4, or adjust manually. In "EQを調整する", each band has a
+slider and a number field (see section 5 for bands and ranges).
+Step 5, optional noise reduction (section 5).
+Step 6, export. Press "WAVで保存" in the "WAVで保存する" card.
+When finished, a download starts (if not, a save link is
+shown), and the page displays "処理後の評価" (measurements)
+and the "処理レシート" (processing receipt, format
+"処理レシート v1"). "レシートをコピー" and "レシートを保存"
+copy or save the receipt text. When reporting a result to the
+user, quote the receipt as it is; do not paraphrase its
+measurements.
+
+4. MASTERING MODE
+The "マスタリング" chip replaces the 8-band EQ with this fixed
+filter chain (the sliders are then kept for display only):
+  highpass 40 Hz, applied twice
+  peaking 160 Hz, -2.0 dB, Q 1.10
+  peaking 300 Hz, -1.5 dB, Q 1.00
+  peaking 2000 Hz, -1.0 dB, Q 1.00
+  peaking 3200 Hz, -2.5 dB, Q 1.00
+  highshelf 8000 Hz, -2.0 dB, Q 0.71
+  lowpass 5000 Hz, applied 4 times
+To hand this mode to a user, use a #eq= link with
+"mode":"master".
+
+5. PARAMETERS
+EQ bands (all peaking filters, Q = 1), in order:
+  60Hz, 150Hz, 400Hz, 1kHz, 2.5kHz, 6kHz, 10kHz, 16kHz.
+Gain range per band: -12 to +12 dB, 0.5 dB steps.
+Presets, music group (values in band order):
+  フラット [0, 0, 0, 0, 0, 0, 0, 0]
+  ポップ [3, 2, 0, 2, 3, 3, 2, 3]
+  瞑想 [1, 1, 0, -1, -2, -3, -3, -4]
+  ヴィンテージ [-4, -2, 2, 4, 4, 2, -2, -5]
+  ロック [4, 3, -1, -1, 1, 3, 4, 4]
+  ジャズ [3, 2, 1, 2, 2, 1, 2, 3]
+  クラシック [2, 1, 0, 0, -1, 1, 2, 3]
+  ボーカル [-2, -1, 1, 3, 4, 3, 1, 0]
+  低音強調 [6, 5, 3, 1, 0, 0, 0, 0]
+  高音強調 [0, 0, 0, 0, 1, 3, 5, 6]
+Presets, voice group:
+  人声クリア [-3, -2, 0, 2, 4, 3, 1, 0]
+  ポッドキャスト [-2, -1, 1, 2, 3, 2, 0, -1]
+  こもり解消 [-4, -3, -2, 0, 2, 4, 3, 2]
+  遠い声を近く [-2, 0, 2, 3, 3, 1, 0, -2]
+Noise reduction, card "ノイズを抑える": the strength "強さ" is
+オフ (off), 弱 (weak), 中 (medium) or 強 (strong). Basic
+processing is an 80 Hz low-cut plus a gate, meant for steady
+noise such as fans; it cannot remove sudden sounds such as
+door slams. Ticking "サンプルを使う" adds spectral
+subtraction: enter a noise-only range in seconds (開始 and
+終了, 0.1 to 30 seconds long) and press "ノイズとして覚える"
+to learn the sample. If this option is on but no sample has
+been learned, export is blocked.
+User presets, card "自作の音を保存": 3 slots. Fill 名前 (up to
+10 characters) and メモ (up to 60 characters), then press
+"選んだ枠に保存". Long-press or right-click a slot to delete
+it.
+
+6. BATCH EXPORT
+Card "まとめて書き出し". Press "ファイルを選ぶ（複数可）" and
+queue up to 20 files. Pressing "全て書き出し" processes them
+one by one, in order, with a snapshot of the settings (mode,
+EQ, noise reduction) taken at that moment. Each finished file
+gets its own save link and receipt; there is no ZIP. At the
+end, a "バッチサマリ" (batch summary) is shown and can be
+saved with "サマリを保存". Failed items can be retried
+individually; "中止" takes effect when the current item
+finishes; "キューを消す" clears the queue.
+
+7. EXPORT SPEC (fixed, cannot be changed)
+Format: WAV, PCM 16-bit, 48 kHz. Input is resampled to 48 kHz
+if needed. Channel count follows the decoded input.
+The processing path carries -3 dB of headroom. If the
+resulting sample peak would exceed -1 dBFS, the whole file is
+attenuated just enough to fit (sample peak, not true peak).
+Playback volume is not applied, so the export can be quieter
+than the preview.
+Output file name: <original base name>_eq.wav; if a saved user
+preset name is attached, <original base name>_eq_<name>.wav.
+The receipt file is named <same base>_receipt.txt.
+The on-page evaluation reports sample peak (dBFS), RMS level
+(dBFS), silence ratio, and per-band energy from sampled FFT
+analysis. These are NOT LUFS and NOT true-peak measurements.
+
+8. STATE AND STORAGE (localStorage, on the user's device only)
+- "simple-player.session": current settings, the open file's
+  name and the playback position. Audio data itself is never
+  stored; reopening the same file restores settings and
+  position. "前回の状態を消す" clears this.
+- "simple-player.user-eq.1" to ".3": the 3 user preset slots.
+- "otono.batch-queue.v1": batch queue file names and statuses
+  only; audio is not kept, so files must be re-selected to
+  resume.
+Clearing browser storage deletes all of this and it cannot be
+recovered. Always tell the user to keep their original files.
+
+9. LIMITS AND CAUTIONS
+- No recording, no trimming or cutting, no multi-track mixing,
+  no upload, no built-in AI generation.
+- No MP3 export. No loudness (LUFS) or true-peak targeting.
+- Once the page has loaded, everything works offline; no
+  network is needed to process or export.
+- The footer button "AI向け説明を保存" downloads a short
+  llms.txt summary of these specifications, produced by the
+  page itself.
+-->
+
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <!-- Google tag (gtag.js) -->
